@@ -360,7 +360,7 @@ function renderTable() {
           <td>
             <div class="actions">
               <button class="icon-btn edit-btn" data-id="${property.id}">Edit</button>
-              <button class="icon-btn delete-btn" data-id="${property.id}">Delete</button>
+              <button class="icon-btn delete-btn" data-property-id="${property.propertyId}">Delete</button>
             </div>
           </td>
         </tr>
@@ -651,7 +651,7 @@ propertyForm.addEventListener('submit', (event) => {
     const updatedPaidAmount = sameMonth ? paidAmount : Number(record.paidAmount || 0);
     const updatedCurrentBill = sameMonth ? currentBill : Number(record.currentBill || 0);
     const updatedWaterBill = sameMonth ? waterBill : Number(record.waterBill || 0);
-    const updatedDeposit = sameMonth ? deposit : Number(record.deposit || 0);
+    const updatedDeposit = deposit;
     const updatedNotes = sameMonth ? notes : record.notes || '';
     const updatedBalance = record.recordMonth === recordMonth
       ? previousOutstanding + updatedMonthlyRent + updatedCurrentBill + updatedWaterBill - updatedPaidAmount
@@ -794,7 +794,7 @@ propertyTableBody.addEventListener('click', (event) => {
   }
 
   if (deleteBtn) {
-    deleteProperty(deleteBtn.dataset.id);
+    deleteProperty(deleteBtn.dataset.propertyId);
     return;
   }
 
