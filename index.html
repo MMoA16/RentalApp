@@ -19,6 +19,13 @@
             <input type="month" id="monthSelector" />
             <span id="monthLabel" style="margin-left:12px;font-weight:600"></span>
           </label>
+
+          <div id="authPanel" class="auth-panel">
+            <div id="googleLoginContainer"></div>
+            <div id="userChip" class="user-chip hidden"></div>
+            <button id="logoutBtn" class="secondary-btn hidden">Logout</button>
+          </div>
+
           <button id="pdfBtn" class="secondary-btn">Export PDF</button>
           <button id="addPropertyBtn" class="primary-btn">Add Property</button>
         </div>
@@ -185,8 +192,8 @@
       </section>
     </div>
 
+    <script src="https://accounts.google.com/gsi/client" async defer></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.0/jspdf.umd.min.js"></script>
-    <!-- Firebase removed — app uses localStorage only -->
     <script src="script.js"></script>
   </body>
 </html>

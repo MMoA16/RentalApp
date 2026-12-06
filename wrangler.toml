@@ -1,14 +1,17 @@
 name = "rental-manager-worker"
 compatibility_date = "2026-09-28"
 
-main = "worker.js"
+main = "worker/worker.js"
 
 account_id = "3cbd684d5c1769897d43ea4a7d999b2f"
 workers_dev = true
+
+[vars]
+GOOGLE_CLIENT_ID = "598415941930-3b5c476ui5k5pmnsn12k8ag02m90tpm0.apps.googleusercontent.com"
 
 [[kv_namespaces]]
 binding = "RENTAL_KV"
 id = "f2d9b6f4eeba4e8db8d41b1e1b4f0da7"
 
 [assets]
-directory = "../public"
+directory = "public"

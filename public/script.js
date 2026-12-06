@@ -1,6 +1,10 @@
 const STORAGE_KEY = 'rental-monthly-ledger-v1';
 const MASTER_KEY = 'rental-property-master-v1';
+const OWNER_STORAGE_PREFIX = 'rental-owner';
+const OWNER_EMAIL_KEY = 'rental-owner-email';
+const GOOGLE_CLIENT_ID = '598415941930-3b5c476ui5k5pmnsn12k8ag02m90tpm0.apps.googleusercontent.com';
 const CF_API = 'https://rental-manager-worker.marutiarer16.workers.dev/api/properties';
+const AUTH_API = 'https://rental-manager-worker.marutiarer16.workers.dev/api/auth/google';
 
 const currentMonth = new Date();
 const ledgerStartMonth = new Date(currentMonth.getFullYear(), currentMonth.getMonth() - 2, 1);
@@ -12,7 +16,12 @@ const state = {
   editingRecordId: null,
   editingMasterId: null,
   selectedPropertyId: null,
+  ownerEmail: '',
 };
+
+const googleLoginContainer = document.getElementById('googleLoginContainer');
+const userChip = document.getElementById('userChip');
+const logoutBtn = document.getElementById('logoutBtn');
 
 const propertyTableBody = document.getElementById('propertyTableBody');
 const formSection = document.getElementById('formSection');
@@ -25,6 +34,38 @@ const tenantForm = document.getElementById('tenantForm');
 const tenantCancelBtn = document.getElementById('tenantCancelBtn');
 const monthSelector = document.getElementById('monthSelector');
 const pdfBtn = document.getElementById('pdfBtn');
+
+function sanitizeOwnerEmail(value = '') {
+  return String(value || '').trim().toLowerCase();
+}
+
+function getCurrentOwnerEmail() {
+  const saved = localStorage.getItem(OWNER_EMAIL_KEY) || '';
+  return sanitizeOwnerEmail(saved);
+}
+
+function setCurrentOwnerEmail(email) {
+  const normalized = sanitizeOwnerEmail(email);
+  state.ownerEmail = normalized;
+  localStorage.setItem(OWNER_EMAIL_KEY, normalized);
+}
+
+function clearCurrentOwnerEmail() {
+  state.ownerEmail = '';
+  localStorage.removeItem(OWNER_EMAIL_KEY);
+}
+
+function getOwnerDataKeys() {
+  const ownerEmail = sanitizeOwnerEmail(state.ownerEmail || getCurrentOwnerEmail());
+  if (!ownerEmail) {
+    return { masters: MASTER_KEY, records: STORAGE_KEY };
+  }
+
+  return {
+    masters: `${OWNER_STORAGE_PREFIX}-${ownerEmail}-masters`,
+    records: `${OWNER_STORAGE_PREFIX}-${ownerEmail}-records`,
+  };
+}
 
 function getMonthOptions() {
   const months = [];
@@ -215,15 +256,22 @@ function normalizeRecord(record) {
 }
 
 function saveMasters() {
-  localStorage.setItem(MASTER_KEY, JSON.stringify(state.propertyMasters));
+  const keys = getOwnerDataKeys();
+  localStorage.setItem(keys.masters, JSON.stringify(state.propertyMasters));
 }
 
 function saveMonthlyRecords() {
   const normalized = state.monthlyRecords.map(normalizeRecord);
   state.monthlyRecords = normalized;
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(normalized));
+  const keys = getOwnerDataKeys();
+  localStorage.setItem(keys.records, JSON.stringify(normalized));
 
-  fetch(CF_API, {
+  const requestUrl = new URL(CF_API);
+  if (state.ownerEmail || getCurrentOwnerEmail()) {
+    requestUrl.searchParams.set('ownerEmail', state.ownerEmail || getCurrentOwnerEmail());
+  }
+
+  fetch(requestUrl.toString(), {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(normalized),
@@ -240,9 +288,15 @@ function seedData() {
 }
 
 function readData() {
+  const ownerEmail = sanitizeOwnerEmail(state.ownerEmail || getCurrentOwnerEmail());
+  if (!ownerEmail) {
+    return false;
+  }
+
   try {
-    const storedMasters = localStorage.getItem(MASTER_KEY);
-    const storedRecords = localStorage.getItem(STORAGE_KEY);
+    const keys = getOwnerDataKeys();
+    const storedMasters = localStorage.getItem(keys.masters);
+    const storedRecords = localStorage.getItem(keys.records);
 
     if (storedMasters && storedRecords) {
       const masters = JSON.parse(storedMasters);
@@ -251,7 +305,7 @@ function readData() {
         state.propertyMasters = masters;
         state.monthlyRecords = records.map(normalizeRecord);
         ensureMissingMonthlyRecords();
-        return;
+        return true;
       }
     }
   } catch (error) {
@@ -261,6 +315,9 @@ function readData() {
   state.propertyMasters = buildPropertyMasters();
   state.monthlyRecords = buildMonthlyLedger(state.propertyMasters);
   ensureMissingMonthlyRecords();
+  saveMasters();
+  saveMonthlyRecords();
+  return true;
 }
 
 function getPropertiesForSelectedMonth() {
@@ -563,8 +620,130 @@ function render() {
   renderTable();
 }
 
+function renderSignedOutState() {
+  propertyTableBody.innerHTML = `
+    <tr>
+      <td colspan="11" style="text-align:center; color:#53657d; font-weight:600; padding:26px;">
+        Sign in with Google to view your own tenants and rent data.
+      </td>
+    </tr>
+  `;
+  document.getElementById('totalRent').textContent = '₹0';
+  document.getElementById('totalPaid').textContent = '₹0';
+  document.getElementById('totalDeposit').textContent = '₹0';
+  document.getElementById('totalBalance').textContent = '₹0';
+  document.getElementById('totalBills').textContent = '₹0';
+  document.getElementById('monthlyIncome').textContent = '₹0';
+  document.getElementById('monthlyUtilities').textContent = '₹0';
+  document.getElementById('monthlyOutstanding').textContent = '₹0';
+}
+
+function updateAuthUi() {
+  const email = sanitizeOwnerEmail(state.ownerEmail || getCurrentOwnerEmail());
+  const isSignedIn = !!email;
+
+  userChip.textContent = isSignedIn ? email : '';
+  userChip.classList.toggle('hidden', !isSignedIn);
+  logoutBtn.classList.toggle('hidden', !isSignedIn);
+
+  if (!isSignedIn) {
+    if (googleLoginContainer) {
+      googleLoginContainer.innerHTML = '<div class="auth-hint">Sign in to manage your rentals</div>';
+    }
+  }
+}
+
+async function handleGoogleCredentialResponse(response) {
+  if (!response || !response.credential) {
+    return;
+  }
+
+  try {
+    const authResponse = await fetch(AUTH_API, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ credential: response.credential })
+    });
+
+    const data = await authResponse.json();
+    if (!authResponse.ok || !data?.email) {
+      throw new Error(data?.error || 'Google authentication failed');
+    }
+
+    const email = sanitizeOwnerEmail(data.email);
+    setCurrentOwnerEmail(email);
+    state.ownerEmail = email;
+    updateAuthUi();
+    initializeOwnerSession();
+  } catch (error) {
+    console.error('Google sign-in failed:', error);
+    alert('Google sign-in failed. Please try again.');
+  }
+}
+
+function setupGoogleLogin() {
+  if (!googleLoginContainer || !window.google || !window.google.accounts || !window.google.accounts.id) {
+    return;
+  }
+
+  if (GOOGLE_CLIENT_ID === 'YOUR_GOOGLE_CLIENT_ID') {
+    googleLoginContainer.innerHTML = '<div class="auth-hint">Add your Google client ID to enable Gmail login</div>';
+    return;
+  }
+
+  window.google.accounts.id.initialize({
+    client_id: GOOGLE_CLIENT_ID,
+    callback: handleGoogleCredentialResponse,
+  });
+
+  window.google.accounts.id.renderButton(googleLoginContainer, {
+    theme: 'outline',
+    size: 'large',
+    text: 'signin_with',
+    shape: 'pill',
+  });
+}
+
+function initializeOwnerSession() {
+  const ownerEmail = sanitizeOwnerEmail(state.ownerEmail || getCurrentOwnerEmail());
+  if (!ownerEmail) {
+    renderSignedOutState();
+    updateAuthUi();
+    return;
+  }
+
+  state.ownerEmail = ownerEmail;
+  readData();
+  syncFromCloud()
+    .then((loaded) => {
+      if (!loaded) {
+        const storedRecords = JSON.parse(localStorage.getItem(getOwnerDataKeys().records) || '[]');
+        if (Array.isArray(storedRecords) && storedRecords.length > 0) {
+          state.monthlyRecords = storedRecords.map(normalizeRecord);
+          rebuildMastersFromRecords();
+        } else {
+          state.propertyMasters = buildPropertyMasters();
+          state.monthlyRecords = buildMonthlyLedger(state.propertyMasters);
+          ensureMissingMonthlyRecords();
+          saveMasters();
+          saveMonthlyRecords();
+        }
+      }
+      render();
+    })
+    .catch(() => {
+      render();
+    });
+}
+
 function syncFromCloud() {
-  return fetch(CF_API, { method: 'GET' })
+  const requestUrl = new URL(CF_API);
+  const activeOwner = sanitizeOwnerEmail(state.ownerEmail || getCurrentOwnerEmail());
+  if (activeOwner) {
+    requestUrl.searchParams.set('ownerEmail', activeOwner);
+  }
+
+  return fetch(requestUrl.toString(), { method: 'GET' })
     .then((response) => {
       if (!response.ok) throw new Error(`Request failed: ${response.status}`);
       return response.json();
@@ -586,8 +765,9 @@ function syncFromCloud() {
       }));
       rebuildMastersFromRecords();
       ensureMissingMonthlyRecords();
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state.monthlyRecords));
-      localStorage.setItem(MASTER_KEY, JSON.stringify(state.propertyMasters));
+      const keys = getOwnerDataKeys();
+      localStorage.setItem(keys.records, JSON.stringify(state.monthlyRecords));
+      localStorage.setItem(keys.masters, JSON.stringify(state.propertyMasters));
       render();
       return true;
     })
@@ -807,23 +987,27 @@ propertyTableBody.addEventListener('click', (event) => {
   }
 });
 
-readData();
+logoutBtn.addEventListener('click', () => {
+  clearCurrentOwnerEmail();
+  state.ownerEmail = '';
+  updateAuthUi();
+  renderSignedOutState();
+});
+
+state.ownerEmail = getCurrentOwnerEmail();
+updateAuthUi();
 monthSelector.value = currentMonthValue;
 const monthLabelEl = document.getElementById('monthLabel');
 if (monthLabelEl) {
   monthLabelEl.textContent = getMonthLabel(monthSelector.value || currentMonthValue);
 }
 
-(async () => {
-  const loadedFromCloud = await syncFromCloud();
-  if (!loadedFromCloud) {
-    const storedRecords = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]');
-    if (Array.isArray(storedRecords) && storedRecords.length > 0) {
-      state.monthlyRecords = storedRecords.map(normalizeRecord);
-      rebuildMastersFromRecords();
-    } else {
-      seedData();
-    }
-  }
-  render();
-})();
+if (state.ownerEmail) {
+  initializeOwnerSession();
+} else {
+  renderSignedOutState();
+}
+
+window.addEventListener('load', () => {
+  setupGoogleLogin();
+});
